@@ -37,10 +37,17 @@ export function Sidebar() {
   const { t } = useTranslation();
   const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
   const setSidebarOpen = useLayoutStore((s) => s.setSidebarOpen);
+  const setVideoExpanded = useLayoutStore((s) => s.setVideoExpanded);
   const setCurrentTrack = usePlayerStore((s) => s.setCurrentTrack);
   const setTrackList = usePlayerStore((s) => s.setTrackList);
   const setPlaying = usePlayerStore((s) => s.setPlaying);
   const [randomLoading, setRandomLoading] = useState(false);
+
+  // 移動先のページが動画の裏に隠れないよう、動画を畳む（再生は継続）
+  const handleNavClick = () => {
+    setSidebarOpen(false);
+    setVideoExpanded(false);
+  };
 
   const handleRandomPlay = async () => {
     if (randomLoading) return;
@@ -105,7 +112,7 @@ export function Sidebar() {
               <Link
                 key={path}
                 to={path}
-                onClick={() => setSidebarOpen(false)}
+                onClick={handleNavClick}
                 className={`flex items-center gap-3 px-3 py-2 rounded-lg mb-1 transition-colors ${
                   isActive
                     ? 'bg-accent/20 text-accent'
@@ -131,7 +138,7 @@ export function Sidebar() {
               <Link
                 key={path}
                 to={path}
-                onClick={() => setSidebarOpen(false)}
+                onClick={handleNavClick}
                 className={`flex items-center gap-3 px-3 py-2 rounded-lg mb-1 transition-colors ${
                   isActive
                     ? 'bg-accent/20 text-accent'

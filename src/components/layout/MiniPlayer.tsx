@@ -4,6 +4,7 @@ import { Play, Pause, SkipBack, SkipForward, Repeat, Film, ChevronDown, ChevronU
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../../i18n';
 import { useMediaPlayer } from '../../hooks/useMediaPlayer';
+import { useLayoutStore } from '../../stores/layoutStore';
 import { useShortcutStore } from '../../stores/shortcutStore';
 import { labelWithShortcut } from '../../utils/shortcutKey';
 import { api, type PlayableItem } from '../../api';
@@ -54,7 +55,8 @@ export function MiniPlayer() {
   const shortcuts = useShortcutStore((s) => s.shortcuts);
   const tip = (label: string, id: string) => labelWithShortcut(label, shortcuts[id]);
   const [mutedVolume, setMutedVolume] = useState<number | null>(null);
-  const [videoExpanded, setVideoExpanded] = useState(true);
+  const videoExpanded = useLayoutStore((s) => s.videoExpanded);
+  const setVideoExpanded = useLayoutStore((s) => s.setVideoExpanded);
   const [sleepTimerRemaining, setSleepTimerRemaining] = useState<number | null>(null);
   const [seekPreviewTime, setSeekPreviewTime] = useState<number | null>(null);
   const [saveSegmentDialog, setSaveSegmentDialog] = useState(false);
@@ -116,7 +118,7 @@ export function MiniPlayer() {
   // 動画トラックに切り替えた時に動画ビューを展開
   useEffect(() => {
     if (isVideo) setVideoExpanded(true);
-  }, [currentTrack?.id, isVideo]);
+  }, [currentTrack?.id, isVideo, setVideoExpanded]);
 
   // スリープタイマー
   useEffect(() => {
@@ -155,17 +157,17 @@ export function MiniPlayer() {
       />
       {!isVideo && <video ref={videoRef} style={{ display: 'none' }} playsInline />}
 
-      {/* 動画トラック選択時のみ: 操作パネル上部に表示 */}
+      {/* 動画トラック選択時のみ: 操作パネル上部に表示（サイドバーを押し潰さないようフロー外に配置） */}
       {isVideo && (
         <div className="border-b border-dark-border">
           <div
-            className={`grid transition-[grid-template-rows] duration-200 ease-out ${
+            className={`absolute bottom-full left-0 right-0 md:left-48 grid transition-[grid-template-rows] duration-200 ease-out ${
               videoExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
             }`}
           >
             <div className="min-h-0 overflow-hidden">
               <div
-                className="relative flex pl-sidebar pr-4 py-2 h-[calc(100vh-8rem)] min-h-[200px] bg-dark-bg cursor-pointer"
+                className="relative flex px-4 py-2 h-[calc(100vh-var(--miniplayer-h,10rem))] bg-dark-bg cursor-pointer"
                 onDoubleClick={() => setVideoExpanded(false)}
                 title={t('player.doubleClickToCloseVideo')}
               >
