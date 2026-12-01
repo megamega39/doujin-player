@@ -32,6 +32,8 @@ https://github.com/megamega39/doujin-player/releases/latest/download/latest.json
 
 `latest.json` は CI が自動生成し、新バージョンの署名付き `.exe` へのリンクを含みます。これが Release に上がっていないと、アプリ内「アップデートを確認」で新版が検出されません。
 
+署名と `latest.json` の生成には `tauri.conf.json` の `bundle.createUpdaterArtifacts: true` が必要です（v0.3.4 で追加）。この設定により、手元の `npm run tauri build` にも署名鍵の環境変数が必要です（`npm run tauri dev` には不要）。
+
 ---
 
 ## ルートA：GitHub Actions で自動リリース（推奨）
