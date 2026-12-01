@@ -149,6 +149,10 @@ npm run tauri build
 
 詳細なアーキテクチャは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照してください。
 
+### リリース手順
+
+新しいバージョンの公開手順（バージョン番号を上げる場所、タグの打ち方、手動ビルドの方法など）は [docs/RELEASE.md](docs/RELEASE.md) を参照してください。
+
 ## 作者
 
 **shimao** — [GitHub](https://github.com/megamega39)
