@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: '同人音声プレイヤー',
+  tray: { show: '開く', quit: '終了' },
   loading: '読み込み中...',
 
   sidebar: {
@@ -108,6 +109,7 @@ export default {
     hideVideo: '動画を隠す',
     closeVideo: '動画を閉じる',
     fullscreen: '最大化',
+    playbackError: '再生できませんでした: {{title}}',
     doubleClickToCloseVideo: 'ダブルクリックで動画を閉じる',
     showVideo: '動画を表示',
     toPlaylist: 'プレイリストへ',
@@ -268,6 +270,17 @@ export default {
     delete: '削除',
     missingFiles: '{{count}} 個のファイルが見つかりません。ファイルが移動・削除された可能性があります。再スキャンをお試しください。',
     andMore: '他 {{count}} 件',
+    renameFolder: 'フォルダ名を変更',
+    renameSave: '保存',
+    renameCancel: 'キャンセル',
+    renameFolderConfirmStop: 'このフォルダは再生中です。再生を停止してリネームしますか？',
+    renameError: {
+      EMPTY_NAME: '名前が空です',
+      INVALID_NAME: '使用できない文字が含まれています',
+      PATH_EXISTS: '同名のフォルダが既に存在します',
+      FILES_IN_USE: 'ファイルが使用中のためリネームできません',
+      GENERIC: 'リネームに失敗しました',
+    },
   },
 
   about: {

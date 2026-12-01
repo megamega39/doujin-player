@@ -6,6 +6,7 @@ import { usePlayerStore } from '../stores/playerStore';
 import { usePlaybackSettingsStore } from '../stores/playbackSettingsStore';
 import { useEffectiveTrackIndex } from './useEffectiveTrackIndex';
 import { isVideoTrack } from '../utils/media';
+import { savePosition, unloadMedia } from '../utils/playbackPosition';
 import { api } from '../api';
 
 export function useMediaPlayer() {
@@ -13,7 +14,7 @@ export function useMediaPlayer() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const isPlayingRef = useRef(false);
   const playbackRateRef = useRef(1);
-  const wrapToFirstRef = useRef(false);
+  const appliedTokenRef = useRef(0);
   const startupHandledRef = useRef(false);
   const [displayTime, setDisplayTime] = useState(0);
   const [displayDuration, setDisplayDuration] = useState(0);
@@ -41,6 +42,8 @@ export function useMediaPlayer() {
     setDuration,
     setVolume,
     setPlaybackRate,
+    playToken,
+    setPlaybackError,
   } = usePlayerStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -65,6 +68,8 @@ export function useMediaPlayer() {
       setDuration: s.setDuration,
       setVolume: s.setVolume,
       setPlaybackRate: s.setPlaybackRate,
+      playToken: s.playToken,
+      setPlaybackError: s.setPlaybackError,
     }))
   );
 
@@ -75,6 +80,16 @@ export function useMediaPlayer() {
   // 動画トラックに切り替えた時に動画ビューを展開（フラグのみ返す）
   isPlayingRef.current = isPlaying;
   playbackRateRef.current = playbackRate;
+
+  // play() の拒否を処理する。読み込みの失敗は error イベント側で通知する
+  function safePlay(media: HTMLMediaElement) {
+    media.play().catch((e: unknown) => {
+      // トラック切替や一時停止による中断は正常
+      if (e instanceof DOMException && (e.name === 'AbortError' || e.name === 'NotSupportedError')) return;
+      console.error('play() failed:', e);
+      setPlaying(false);
+    });
+  }
 
   // 起動時: 自動再生設定に応じて isPlaying を制御
   useEffect(() => {
@@ -109,19 +124,14 @@ export function useMediaPlayer() {
     const other = isVideo ? audioRef.current : videoRef.current;
     if (!media || !currentTrack) return;
     const src = convertFileSrc(currentTrack.file_path);
-    const startTime = wrapToFirstRef.current
-      ? 0
-      : loopSegment && loopEnabled
-        ? loopSegment.start
-        : currentTime > 0
-          ? currentTime
-          : (currentTrack.last_position_sec || 0);
-    if (wrapToFirstRef.current) wrapToFirstRef.current = false;
+    // 再生要求があればその開始位置、起動時の復元なら前回の位置から
+    const startTime =
+      usePlayerStore.getState().pendingStart ??
+      (loopSegment && loopEnabled ? loopSegment.start : currentTime);
+    appliedTokenRef.current = playToken;
     const trackDuration = currentTrack.duration_sec ?? 0;
 
-    if (other) {
-      (other as HTMLMediaElement).src = '';
-    }
+    if (other) unloadMedia(other);
     media.src = src;
     media.currentTime = startTime;
     setDisplayTime(startTime);
@@ -140,22 +150,45 @@ export function useMediaPlayer() {
       setDisplayTime(media.currentTime);
       setCurrentTime(media.currentTime);
       media.playbackRate = playbackRateRef.current;
-      if (isPlayingRef.current) media.play();
+      if (isPlayingRef.current) safePlay(media);
+    };
+    const onError = () => {
+      // src を外したとき（解放時）は対象外
+      if (!media.getAttribute('src')) return;
+      setPlaying(false);
+      setPlaybackError(currentTrack.title);
     };
     media.addEventListener('loadedmetadata', onLoadedMetadata);
     media.addEventListener('canplay', onCanPlay, { once: true });
+    media.addEventListener('error', onError);
     return () => {
       media.removeEventListener('loadedmetadata', onLoadedMetadata);
       media.removeEventListener('canplay', onCanPlay);
+      media.removeEventListener('error', onError);
     };
-  }, [currentTrack?.id, isVideo]);
+  }, [currentTrack?.id, currentTrack?.file_path, isVideo]);
+
+  // 同じトラックへの再生要求: 読み込み直さずに頭出しする
+  useEffect(() => {
+    if (appliedTokenRef.current === playToken) return;
+    appliedTokenRef.current = playToken;
+    const media = getMedia();
+    if (!media || !currentTrack) return;
+    const start = usePlayerStore.getState().pendingStart ?? 0;
+    media.currentTime = start;
+    setDisplayTime(start);
+    setCurrentTime(start);
+    if (isPlayingRef.current) safePlay(media);
+  }, [playToken]);
 
   // 再生・一時停止の同期
   useEffect(() => {
     const media = getMedia();
     if (!media) return;
     if (isPlaying) {
-      media.play();
+      // 失敗後に再度再生されたときは読み込みからやり直す
+      if (media.error && media.getAttribute('src')) media.load();
+      safePlay(media);
       const sync = () => {
         const t = media.currentTime;
         const d = media.duration;
@@ -202,25 +235,21 @@ export function useMediaPlayer() {
       }
       if (loopEnabled && loopSegment) {
         media.currentTime = loopSegment.start;
-        media.play();
+        safePlay(media);
       } else if (trackLoopEnabled) {
         media.currentTime = 0;
-        media.play();
-      } else if (playlistLoopEnabled && trackList.length > 0) {
-        const idx = effectiveIndex;
-        const nextIdx = idx >= 0 && idx < trackList.length - 1 ? idx + 1 : 0;
-        const nextItem = trackList[nextIdx];
-        if (!nextItem) {
-          setPlaying(false);
-          return;
-        }
-        const isWrappingToFirst = nextIdx === 0 && idx === trackList.length - 1;
-        if (isWrappingToFirst) wrapToFirstRef.current = true;
-        setPlayableItem(nextItem, nextIdx);
-        if (isWrappingToFirst) setCurrentTime(0);
-        setPlaying(true);
+        safePlay(media);
       } else {
-        setPlaying(false);
+        // ループ OFF でも次のトラックへは進み、最後のトラックで停止する
+        const hasNext = effectiveIndex >= 0 && effectiveIndex < trackList.length - 1;
+        const nextIdx = hasNext ? effectiveIndex + 1 : playlistLoopEnabled ? 0 : -1;
+        const nextItem = trackList[nextIdx];
+        if (nextItem) {
+          setPlayableItem(nextItem, nextIdx);
+          setPlaying(true);
+        } else {
+          setPlaying(false);
+        }
       }
     };
     const onPlaying = () => {
@@ -261,20 +290,21 @@ export function useMediaPlayer() {
 
   // 再生位置を保存
   useEffect(() => {
-    if (!currentTrack) return;
-    const savePosition = () => {
-      const t = getMedia()?.currentTime;
-      if (t != null && isFinite(t)) {
-        api.savePlaybackPosition(currentTrack.id, t).catch(console.error);
-      }
+    const media = getMedia();
+    // 再生していない間は保存しない（起動しただけで履歴が更新されるのを防ぐ）
+    if (!currentTrack || !isPlaying || !media) return;
+    const trackId = currentTrack.id;
+    const save = () => {
+      if (!media.getAttribute('src') || media.error) return;
+      savePosition(trackId, media.ended ? 0 : media.currentTime);
     };
-    if (isPlaying) {
-      savePosition();
-      const intervalId = setInterval(savePosition, 5000);
-      return () => clearInterval(intervalId);
-    } else {
-      savePosition();
-    }
+    save();
+    const intervalId = setInterval(save, 5000);
+    return () => {
+      clearInterval(intervalId);
+      // 一時停止・トラック切替の直前の位置を保存（クリーンアップは次の src 設定より先に走る）
+      save();
+    };
   }, [currentTrack?.id, isPlaying, isVideo]);
 
   // 区間終端処理: 区間ループON時は常にA点に戻る
@@ -292,7 +322,7 @@ export function useMediaPlayer() {
     media.currentTime = newTime;
     setDisplayTime(newTime);
     setCurrentTime(newTime);
-    api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+    savePosition(currentTrack.id, newTime);
   }
 
   function seekBy(seconds: number) {
@@ -300,12 +330,11 @@ export function useMediaPlayer() {
     if (!media || !currentTrack) return;
     const d = media.duration;
     if (!isFinite(d) || d <= 0) return;
-    const curTime = displayTime ?? currentTime;
-    const newTime = Math.max(0, Math.min(d, curTime + seconds));
+    const newTime = Math.max(0, Math.min(d, media.currentTime + seconds));
     media.currentTime = newTime;
     setDisplayTime(newTime);
     setCurrentTime(newTime);
-    api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+    savePosition(currentTrack.id, newTime);
   }
 
   // MediaSession API: メディアキー対応

@@ -5,7 +5,7 @@ import { useShortcutStore } from '../stores/shortcutStore';
 import { useEffectiveTrackIndex } from './useEffectiveTrackIndex';
 import { eventToShortcutKey } from '../utils/shortcutKey';
 import { isVideoTrack } from '../utils/media';
-import { api } from '../api';
+import { savePosition } from '../utils/playbackPosition';
 
 function isInputFocused(): boolean {
   const target = document.activeElement;
@@ -75,12 +75,8 @@ export function useShortcuts() {
       switch (matchId) {
         case 'play_pause': {
           if (!currentTrack) return;
-          const media = getMedia();
-          if (media) {
-            if (isPlaying) media.pause();
-            else media.play();
-            setPlaying(!isPlaying);
-          }
+          // 実際の再生・停止は useMediaPlayer が isPlaying に追従して行う
+          setPlaying(!isPlaying);
           break;
         }
         case 'seek_forward': {
@@ -92,7 +88,7 @@ export function useShortcuts() {
           const newTime = Math.min(t + 10, isFinite(d) ? d : t + 10);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'seek_backward': {
@@ -103,7 +99,7 @@ export function useShortcuts() {
           const newTime = Math.max(0, t - 10);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'seek_forward_more': {
@@ -115,7 +111,7 @@ export function useShortcuts() {
           const newTime = Math.min(t + 30, isFinite(d) ? d : t + 30);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'seek_backward_more': {
@@ -126,7 +122,7 @@ export function useShortcuts() {
           const newTime = Math.max(0, t - 30);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'prev_track': {
@@ -181,7 +177,7 @@ export function useShortcuts() {
           const newTime = Math.min(t + 5, isFinite(d) ? d : t + 5);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'seek_backward_small': {
@@ -192,7 +188,7 @@ export function useShortcuts() {
           const newTime = Math.max(0, t - 5);
           media.currentTime = newTime;
           setCurrentTime(newTime);
-          api.savePlaybackPosition(currentTrack.id, newTime).catch(console.error);
+          savePosition(currentTrack.id, newTime);
           break;
         }
         case 'set_loop_a': {

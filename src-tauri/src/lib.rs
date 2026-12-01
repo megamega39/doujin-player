@@ -15,13 +15,33 @@ use commands::*;
 const TRAY_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x32.png");
 const APP_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x32.png");
 
+const TRAY_ID: &str = "main";
+
+/// トレイの文言を表示言語に合わせる（項目の ID は変えないのでイベント処理は共通）
+#[tauri::command]
+fn set_tray_labels(
+    show: String,
+    quit: String,
+    tooltip: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return Ok(()) };
+    let menu = MenuBuilder::new(&app)
+        .text("show", show)
+        .text("quit", quit)
+        .build()
+        .map_err(|e| e.to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())
+}
+
 fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let menu = MenuBuilder::new(app)
         .text("show", "開く")
         .text("quit", "終了")
         .build()?;
 
-    let _tray = TrayIconBuilder::new()
+    let _tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(TRAY_ICON)
         .tooltip("同人音声プレイヤー")
         .menu(&menu)
@@ -217,6 +237,8 @@ pub fn run() {
             clear_playlist,
             reorder_playlist_items,
             set_window_title,
+            set_tray_labels,
+            rename_work_folder,
             get_close_to_tray,
             set_close_to_tray,
             update_thumbbar_playing_state,

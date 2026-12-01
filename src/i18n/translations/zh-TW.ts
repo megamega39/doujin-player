@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: '同人音聲播放器',
+  tray: { show: '開啟', quit: '結束' },
   loading: '載入中...',
 
   sidebar: {
@@ -57,6 +58,17 @@ export default {
     closeToTrayDesc: '開啟後，關閉視窗時應用程式不會結束，而是留在系統匣中。播放將繼續。',
     trayOn: 'ON',
     trayOff: 'OFF',
+    update: '更新',
+    updateDesc: '檢查應用程式的最新版本。',
+    currentVersion: '目前版本: v{{version}}',
+    checkUpdate: '檢查更新',
+    checking: '正在檢查...',
+    updateAvailable: 'v{{version}} 可供使用',
+    downloading: '正在下載...',
+    downloadAndInstall: '下載並安裝',
+    upToDate: '已是最新版本',
+    updateError: '檢查更新失敗',
+    restartToApply: '安裝完成。正在重新啟動以套用更新。',
   },
 
   shortcutModal: {
@@ -90,6 +102,7 @@ export default {
     hideVideo: '隱藏影片',
     closeVideo: '關閉影片',
     fullscreen: '最大化',
+    playbackError: '無法播放：{{title}}',
     doubleClickToCloseVideo: '雙擊關閉影片',
     showVideo: '顯示影片',
     toPlaylist: '前往播放清單',
@@ -245,10 +258,30 @@ export default {
     count: '{{n}}項',
     selectThumbnail: '選擇圖片設為縮圖',
     editName: '編輯名稱',
+    frequentlyUsed: '常用',
     setThumbnail: '將此圖片設為縮圖',
     delete: '刪除',
     missingFiles: '找不到 {{count}} 個檔案。檔案可能已被移動或刪除。請嘗試重新掃描。',
     andMore: '其他 {{count}} 項',
+    renameFolder: '重新命名資料夾',
+    renameSave: '儲存',
+    renameCancel: '取消',
+    renameFolderConfirmStop: '此資料夾正在播放中。停止播放並重新命名嗎？',
+    renameError: {
+      EMPTY_NAME: '名稱為空',
+      INVALID_NAME: '名稱包含無效字元',
+      PATH_EXISTS: '同名的資料夾已存在',
+      FILES_IN_USE: '檔案正在使用中，無法重新命名',
+      GENERIC: '重新命名失敗',
+    },
+  },
+
+  about: {
+    title: '關於',
+    appName: '同人音聲播放器',
+    version: '版本: v{{version}}',
+    author: '作者: shimao',
+    license: '授權: GPL-3.0',
   },
 
   guide: {

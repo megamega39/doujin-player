@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: 'Reproductor de audio doujin',
+  tray: { show: 'Abrir', quit: 'Salir' },
   loading: 'Cargando...',
 
   sidebar: {
@@ -57,6 +58,17 @@ export default {
     closeToTrayDesc: 'Al activar, la aplicación no se cerrará al cerrar la ventana, sino que permanecerá en la bandeja del sistema. La reproducción continuará.',
     trayOn: 'ON',
     trayOff: 'OFF',
+    update: 'Actualización',
+    updateDesc: 'Comprueba la última versión de la aplicación.',
+    currentVersion: 'Versión actual: v{{version}}',
+    checkUpdate: 'Buscar actualizaciones',
+    checking: 'Comprobando...',
+    updateAvailable: 'v{{version}} está disponible',
+    downloading: 'Descargando...',
+    downloadAndInstall: 'Descargar e instalar',
+    upToDate: 'Ya tienes la última versión',
+    updateError: 'No se pudo comprobar la actualización',
+    restartToApply: 'Instalación completada. Reiniciando para aplicar los cambios.',
   },
 
   shortcutModal: {
@@ -90,6 +102,7 @@ export default {
     hideVideo: 'Ocultar vídeo',
     closeVideo: 'Cerrar vídeo',
     fullscreen: 'Maximizar',
+    playbackError: 'No se pudo reproducir: {{title}}',
     doubleClickToCloseVideo: 'Doble clic para cerrar el vídeo',
     showVideo: 'Mostrar vídeo',
     toPlaylist: 'Ir a la lista de reproducción',
@@ -245,10 +258,30 @@ export default {
     count: '{{n}} elementos',
     selectThumbnail: 'Seleccionar imagen como miniatura',
     editName: 'Editar nombre',
+    frequentlyUsed: 'Usados con frecuencia',
     setThumbnail: 'Usar esta imagen como miniatura',
     delete: 'Eliminar',
     missingFiles: 'No se encontraron {{count}} archivos. Es posible que se hayan movido o eliminado. Intenta reescanear.',
     andMore: '{{count}} más',
+    renameFolder: 'Renombrar carpeta',
+    renameSave: 'Guardar',
+    renameCancel: 'Cancelar',
+    renameFolderConfirmStop: 'Esta carpeta se está reproduciendo. ¿Detener la reproducción y renombrarla?',
+    renameError: {
+      EMPTY_NAME: 'El nombre está vacío',
+      INVALID_NAME: 'El nombre contiene caracteres no válidos',
+      PATH_EXISTS: 'Ya existe una carpeta con el mismo nombre',
+      FILES_IN_USE: 'No se puede renombrar mientras los archivos están en uso',
+      GENERIC: 'No se pudo renombrar',
+    },
+  },
+
+  about: {
+    title: 'Acerca de',
+    appName: 'Reproductor de audio doujin',
+    version: 'Versión: v{{version}}',
+    author: 'Autor: shimao',
+    license: 'Licencia: GPL-3.0',
   },
 
   guide: {

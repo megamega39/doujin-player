@@ -269,6 +269,12 @@ export const api = {
 
   setWindowTitle: (title: string) => invoke('set_window_title', { title }),
 
+  setTrayLabels: (show: string, quit: string, tooltip: string) =>
+    invoke('set_tray_labels', { show, quit, tooltip }),
+
+  renameWorkFolder: (workId: string, newName: string) =>
+    invoke<Work>('rename_work_folder', { workId, newName }),
+
   getCloseToTray: () => invoke<boolean>('get_close_to_tray'),
   setCloseToTray: (enabled: boolean) => invoke('set_close_to_tray', { enabled }),
 };

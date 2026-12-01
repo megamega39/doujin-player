@@ -41,6 +41,7 @@ function App() {
     const title = t('appTitle');
     if (title && title !== 'appTitle') {
       api.setWindowTitle(title).catch(console.error);
+      api.setTrayLabels(t('tray.show'), t('tray.quit'), title).catch(console.error);
     }
   }, [locale, t]);
 

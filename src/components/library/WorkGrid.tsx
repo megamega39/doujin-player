@@ -116,52 +116,57 @@ export function WorkGrid({
     setShowBulkSuggestions(false);
   }, [selectedIds, bulkTagType]);
 
-  const loadWorks = useCallback(async () => {
-    setLoading(true);
+  /** この画面の絞り込み条件に合う作品を取得 */
+  const fetchScopedWorks = useCallback(() => {
+    if (filterRecent) return api.getRecentWorks();
+    if (tagId || voiceActorId || circleId) {
+      return api.getWorksFiltered({
+        tagId: tagId ?? null,
+        voiceActorId: voiceActorId ?? null,
+        circleId: circleId ?? null,
+      });
+    }
+    return api.getWorks();
+  }, [filterRecent, tagId, voiceActorId, circleId]);
+
+  // 古い応答を捨てるための番号。検索語は ref で持ち、再読み込み時も検索を維持する
+  const loadVersionRef = useRef(0);
+  const searchQueryRef = useRef('');
+  searchQueryRef.current = searchQuery;
+
+  const loadWorks = useCallback(async (silent = false) => {
+    const version = ++loadVersionRef.current;
+    const query = searchQueryRef.current.trim();
+    if (!silent) setLoading(true);
     try {
-      let data;
-      if (filterRecent) {
-        data = await api.getRecentWorks();
-      } else if (tagId || voiceActorId || circleId) {
-        data = await api.getWorksFiltered({
-          tagId: tagId ?? null,
-          voiceActorId: voiceActorId ?? null,
-          circleId: circleId ?? null,
-        });
-      } else {
-        data = await api.getWorks();
-      }
-      setWorks(data);
+      const [scoped, found] = await Promise.all([
+        fetchScopedWorks(),
+        query ? api.searchWorks(query) : null,
+      ]);
+      if (loadVersionRef.current !== version) return;
+      const foundIds = found && new Set(found.map((w) => w.id));
+      setWorks(foundIds ? scoped.filter((w) => foundIds.has(w.id)) : scoped);
     } catch (e) {
       console.error('Failed to load works:', e);
     } finally {
-      setLoading(false);
+      if (loadVersionRef.current === version) setLoading(false);
     }
-  }, [filterRecent, tagId, voiceActorId, circleId]);
+  }, [fetchScopedWorks]);
 
   useEffect(() => {
     loadWorks();
   }, [loadWorks, refreshTrigger]);
 
-  // 横断検索（デバウンス付き）+ クリア時リセット
-  const searchVersionRef = useRef(0);
+  // 横断検索（デバウンス付き）。クリア時は即座に全件へ戻す
+  const lastSearchRef = useRef('');
   useEffect(() => {
-    const version = ++searchVersionRef.current;
+    if (lastSearchRef.current === searchQuery) return;
+    lastSearchRef.current = searchQuery;
     if (!searchQuery.trim()) {
       loadWorks();
       return;
     }
-    const timer = setTimeout(async () => {
-      try {
-        const data = await api.searchWorks(searchQuery);
-        // バージョンが古い結果なら無視（クリアとのレース回避）
-        if (searchVersionRef.current === version) {
-          setWorks(data);
-        }
-      } catch (e) {
-        console.error('Search failed:', e);
-      }
-    }, 300);
+    const timer = setTimeout(() => loadWorks(true), 300);
     return () => clearTimeout(timer);
   }, [searchQuery, loadWorks]);
 

@@ -162,6 +162,7 @@ export function PlaylistDetailPage() {
     setPlayableItem,
     setPlaying,
     setTrackList,
+    setQueue,
     trackList: playerTrackList,
   } = usePlayerStore(
     useShallow((s) => ({
@@ -173,6 +174,7 @@ export function PlaylistDetailPage() {
       setPlayableItem: s.setPlayableItem,
       setPlaying: s.setPlaying,
       setTrackList: s.setTrackList,
+      setQueue: s.setQueue,
       trackList: s.trackList,
     }))
   );
@@ -243,7 +245,8 @@ export function PlaylistDetailPage() {
     const playItem = playableItems[idx];
     if (!playItem) return;
     if (isSegmentItem) {
-      setPlayableItem(playItem, idx);
+      // 一時停止中の区間は頭出しせず、続きから再開する
+      if (!isCurrent) setPlayableItem(playItem, idx);
     } else {
       setCurrentTrack(track, idx);
     }
@@ -280,22 +283,9 @@ export function PlaylistDetailPage() {
         });
       if (samePlaylist && currentTrack) {
         const newPlayable = itemsToPlayableItems(newItems);
-        setTrackList(newPlayable, id ?? null);
-        const sameIdx = newItems.findIndex(
-          (i) =>
-            i.track.id === currentTrack.id &&
-            (loopSegment == null
-              ? i.segment_start_sec == null || i.segment_end_sec == null
-              : i.segment_start_sec === loopSegment.start &&
-                i.segment_end_sec === loopSegment.end)
-        );
-        if (sameIdx >= 0) {
-          const playItem = newPlayable[sameIdx];
-          if (playItem) {
-            if (playItem.segment) setPlayableItem(playItem, sameIdx);
-            else setCurrentTrack(playItem.track, sameIdx);
-          }
-        }
+        // 同じトラックの重複追加があるため、再生中の項目は item_id で追跡する
+        const playingItemId = items[currentTrackIndex]?.item_id;
+        setQueue(newPlayable, newItems.findIndex((i) => i.item_id === playingItemId));
       }
     } catch (e) {
       console.error('Failed to reorder:', e);

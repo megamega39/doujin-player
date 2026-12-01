@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: '同人音声播放器',
+  tray: { show: '打开', quit: '退出' },
   loading: '加载中...',
 
   sidebar: {
@@ -57,6 +58,17 @@ export default {
     closeToTrayDesc: '开启后，关闭窗口时应用不会退出，而是留在托盘中。播放将继续。',
     trayOn: 'ON',
     trayOff: 'OFF',
+    update: '更新',
+    updateDesc: '检查应用的最新版本。',
+    currentVersion: '当前版本: v{{version}}',
+    checkUpdate: '检查更新',
+    checking: '正在检查...',
+    updateAvailable: 'v{{version}} 可用',
+    downloading: '正在下载...',
+    downloadAndInstall: '下载并安装',
+    upToDate: '已是最新版本',
+    updateError: '检查更新失败',
+    restartToApply: '安装完成。正在重新启动以应用更新。',
   },
 
   shortcutModal: {
@@ -90,6 +102,7 @@ export default {
     hideVideo: '隐藏视频',
     closeVideo: '关闭视频',
     fullscreen: '最大化',
+    playbackError: '无法播放：{{title}}',
     doubleClickToCloseVideo: '双击关闭视频',
     showVideo: '显示视频',
     toPlaylist: '前往播放列表',
@@ -245,10 +258,30 @@ export default {
     count: '{{n}}项',
     selectThumbnail: '选择图片设为缩略图',
     editName: '编辑名称',
+    frequentlyUsed: '常用',
     setThumbnail: '将此图片设为缩略图',
     delete: '删除',
     missingFiles: '找不到 {{count}} 个文件。文件可能已被移动或删除。请尝试重新扫描。',
     andMore: '其他 {{count}} 项',
+    renameFolder: '重命名文件夹',
+    renameSave: '保存',
+    renameCancel: '取消',
+    renameFolderConfirmStop: '此文件夹正在播放中。停止播放并重命名吗？',
+    renameError: {
+      EMPTY_NAME: '名称为空',
+      INVALID_NAME: '名称包含无效字符',
+      PATH_EXISTS: '同名的文件夹已存在',
+      FILES_IN_USE: '文件正在使用中，无法重命名',
+      GENERIC: '重命名失败',
+    },
+  },
+
+  about: {
+    title: '关于',
+    appName: '同人音声播放器',
+    version: '版本: v{{version}}',
+    author: '作者: shimao',
+    license: '许可证: GPL-3.0',
   },
 
   guide: {

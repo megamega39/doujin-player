@@ -1,11 +1,13 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { openPath } from '@tauri-apps/plugin-opener';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { ArrowLeft, Heart, AlertTriangle, ImagePlus } from 'lucide-react';
+import { open as openDialog, confirm } from '@tauri-apps/plugin-dialog';
+import { ArrowLeft, Heart, AlertTriangle, ImagePlus, Pencil, Check, X as XIcon } from 'lucide-react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api, type WorkDetail, type AudioVariant, type Track } from '../api';
 import { useTranslation } from '../i18n';
+import { usePlayerStore } from '../stores/playerStore';
+import { releaseMediaElements, savePosition } from '../utils/playbackPosition';
 import { VariantSelector } from '../components/work-detail/VariantSelector';
 import { WorkEntityEditor } from '../components/work-detail/WorkEntityEditor';
 import { TrackList } from '../components/work-detail/TrackList';
@@ -28,6 +30,10 @@ export function WorkDetailPage() {
     null
   );
   const [missingFiles, setMissingFiles] = useState<string[]>([]);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [isSavingRename, setIsSavingRename] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const { t } = useTranslation();
 
   const handleOpenFolder = useCallback(async () => {
@@ -38,6 +44,102 @@ export function WorkDetailPage() {
       console.error('Failed to open folder:', err);
     }
   }, [detail?.work.folder_path]);
+
+  const handleRenameCancel = useCallback(() => {
+    setIsRenaming(false);
+    setRenameDraft('');
+  }, []);
+
+  const handleRenameSave = useCallback(async () => {
+    if (!detail) return;
+    const newName = renameDraft.trim();
+    if (!newName) return;
+    if (newName === detail.work.title) {
+      handleRenameCancel();
+      return;
+    }
+
+    const folderPath = detail.work.folder_path;
+    const normalize = (p: string) => p.replace(/\\/g, '/');
+    const isInThisWork = (track: Track | null): track is Track =>
+      !!track && normalize(track.file_path).startsWith(normalize(folderPath) + '/');
+
+    const before = usePlayerStore.getState();
+    if (isInThisWork(before.currentTrack) && before.isPlaying) {
+      const ok = await confirm(t('workDetail.renameFolderConfirmStop'), {
+        title: t('workDetail.renameFolder'),
+        kind: 'warning',
+      });
+      if (!ok) return;
+    }
+
+    setIsSavingRename(true);
+    // 確認中にトラックが進むことがあるため、ここで取り直す
+    const player = usePlayerStore.getState();
+    const loadedTrack = isInThisWork(player.currentTrack) ? player.currentTrack : null;
+    const restore = (track: Track) =>
+      usePlayerStore.setState((s) => ({
+        currentTrack: track,
+        currentTrackIndex: player.currentTrackIndex,
+        currentTime: player.currentTime,
+        pendingStart: player.currentTime,
+        playToken: s.playToken + 1,
+        loopSegment: player.loopSegment,
+        loopEnabled: player.loopEnabled,
+        isPlaying: false,
+      }));
+
+    try {
+      if (loadedTrack) {
+        // 開いたままのファイルがあると Windows で改名に失敗するため、先に解放する
+        savePosition(loadedTrack.id, player.currentTime);
+        releaseMediaElements();
+        usePlayerStore.setState({ currentTrack: null, isPlaying: false });
+      }
+      try {
+        await api.renameWorkFolder(detail.work.id, newName);
+      } catch (err) {
+        if (loadedTrack) restore(loadedTrack);
+        throw err;
+      }
+
+      const d = await api.getWorkDetail(detail.work.id);
+      if (d) {
+        const tracksByVariant = await Promise.all(d.variants.map((v) => api.getTracks(v.id)));
+        const allTracks = tracksByVariant.flat();
+        usePlayerStore.getState().replaceTracks(allTracks);
+        if (loadedTrack) {
+          restore(allTracks.find((tr) => tr.id === loadedTrack.id) ?? loadedTrack);
+        }
+        setDetail(d);
+        const variantIdx = Math.max(0, d.variants.findIndex((v) => v.id === selectedVariant?.id));
+        setSelectedVariant(d.variants[variantIdx] ?? null);
+        setTracks(tracksByVariant[variantIdx] ?? []);
+      }
+      setIsRenaming(false);
+      setRenameDraft('');
+    } catch (err) {
+      const msg = String(err ?? '');
+      let key = 'workDetail.renameError.GENERIC';
+      if (msg.startsWith('EMPTY_NAME')) key = 'workDetail.renameError.EMPTY_NAME';
+      else if (msg.startsWith('INVALID_NAME')) key = 'workDetail.renameError.INVALID_NAME';
+      else if (msg.startsWith('PATH_EXISTS')) key = 'workDetail.renameError.PATH_EXISTS';
+      else if (/RENAME_FAILED/i.test(msg) && /os error 32|being used|access is denied|permission/i.test(msg))
+        key = 'workDetail.renameError.FILES_IN_USE';
+      window.alert(t(key));
+    } finally {
+      setIsSavingRename(false);
+    }
+  }, [detail, renameDraft, selectedVariant, t, handleRenameCancel]);
+
+  useEffect(() => {
+    if (isRenaming) {
+      requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+    }
+  }, [isRenaming]);
 
   const handleRescan = useCallback(async () => {
     try {
@@ -170,7 +272,57 @@ export function WorkDetailPage() {
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-4">
-              <h1 className="text-2xl font-semibold break-words">{work.title}</h1>
+              {isRenaming ? (
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleRenameSave();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        handleRenameCancel();
+                      }
+                    }}
+                    disabled={isSavingRename}
+                    className="flex-1 min-w-0 text-2xl font-semibold bg-dark-card border border-dark-border rounded px-2 py-1 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-60"
+                  />
+                  <button
+                    onClick={handleRenameSave}
+                    disabled={isSavingRename}
+                    className="p-2 text-accent hover:bg-dark-hover rounded flex-shrink-0 disabled:opacity-50"
+                    title={t('workDetail.renameSave')}
+                  >
+                    <Check size={20} />
+                  </button>
+                  <button
+                    onClick={handleRenameCancel}
+                    disabled={isSavingRename}
+                    className="p-2 text-gray-400 hover:bg-dark-hover rounded flex-shrink-0 disabled:opacity-50"
+                    title={t('workDetail.renameCancel')}
+                  >
+                    <XIcon size={20} />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 flex-1 min-w-0 group">
+                  <h1 className="text-2xl font-semibold break-words flex-1 min-w-0">{work.title}</h1>
+                  <button
+                    onClick={() => {
+                      setRenameDraft(work.title);
+                      setIsRenaming(true);
+                    }}
+                    className="p-2 text-gray-400 hover:text-accent hover:bg-dark-hover rounded flex-shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                    title={t('workDetail.renameFolder')}
+                  >
+                    <Pencil size={18} />
+                  </button>
+                </div>
+              )}
               <button
                 onClick={async () => {
                   await api.toggleFavorite(work.id);

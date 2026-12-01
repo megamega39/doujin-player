@@ -1,10 +1,11 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Play, Pause, SkipBack, SkipForward, Repeat, Film, ChevronDown, ChevronUp, Maximize2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Repeat, Film, ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { useTranslation } from '../../i18n';
 import { useMediaPlayer } from '../../hooks/useMediaPlayer';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { usePlayerStore } from '../../stores/playerStore';
 import { useShortcutStore } from '../../stores/shortcutStore';
 import { labelWithShortcut } from '../../utils/shortcutKey';
 import { api, type PlayableItem } from '../../api';
@@ -50,6 +51,9 @@ export function MiniPlayer() {
     seekBy,
     getMedia,
   } = useMediaPlayer();
+
+  const playbackError = usePlayerStore((s) => s.playbackError);
+  const setPlaybackError = usePlayerStore((s) => s.setPlaybackError);
 
   const { t } = useTranslation();
   const shortcuts = useShortcutStore((s) => s.shortcuts);
@@ -153,7 +157,6 @@ export function MiniPlayer() {
         ref={audioRef}
         preload="auto"
         style={{ display: isVideo ? 'none' : undefined }}
-        onError={(e) => console.error('[Audio] load error:', (e.target as HTMLAudioElement)?.error)}
       />
       {!isVideo && <video ref={videoRef} style={{ display: 'none' }} playsInline />}
 
@@ -220,6 +223,20 @@ export function MiniPlayer() {
               <ChevronUp size={16} className="ml-auto" />
             </button>
           )}
+        </div>
+      )}
+
+      {playbackError && (
+        <div role="alert" className="flex items-center gap-2 pl-sidebar pr-4 py-1.5 text-sm text-red-400 bg-red-500/10">
+          <span className="flex-1 min-w-0 truncate">{t('player.playbackError', { title: playbackError })}</span>
+          <button
+            type="button"
+            onClick={() => setPlaybackError(null)}
+            className="p-1 rounded hover:bg-red-500/20"
+            aria-label={t('shortcutModal.close')}
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
@@ -392,9 +409,9 @@ export function MiniPlayer() {
               }}
               className={`hidden md:inline-flex p-2 rounded-full transition-colors relative ${playlistLoopEnabled || trackLoopEnabled ? 'text-accent bg-accent/20' : 'hover:bg-dark-hover opacity-70'}`}
               title={
-                trackLoopEnabled ? tip(t('player.loopTrack'), 'toggle_loop') :
-                playlistLoopEnabled ? tip(t('player.loopPlaylist'), 'toggle_loop') :
-                tip(t('player.loopOff'), 'toggle_loop')
+                trackLoopEnabled ? t('player.loopTrack') :
+                playlistLoopEnabled ? t('player.loopPlaylist') :
+                t('player.loopOff')
               }
             >
               <span className="relative inline-flex items-center justify-center w-5 h-5">

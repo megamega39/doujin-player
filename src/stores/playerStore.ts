@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Track, PlayableItem } from '../api';
+import { getResumePosition } from '../utils/playbackPosition';
+import { createThrottledStorage } from '../utils/throttledStorage';
 
 export interface PlayerState {
   currentTrack: Track | null;
@@ -16,7 +18,18 @@ export interface PlayerState {
   playlistLoopEnabled: boolean;
   trackList: PlayableItem[];
   currentSourcePlaylistId: string | null;
+  /** 再生要求の通し番号。同じトラックでも頭出しし直すために使う */
+  playToken: number;
+  /** 直近の再生要求の開始位置。起動時の復元では null */
+  pendingStart: number | null;
+  /** 再生に失敗したトラック名 */
+  playbackError: string | null;
 
+  /** 再生中のトラックと区間を変えずに、一覧と番号だけを更新する */
+  setQueue: (items: PlayableItem[], index: number) => void;
+  /** フォルダ改名後などに、ID が同じトラックの情報を差し替える */
+  replaceTracks: (tracks: Track[]) => void;
+  setPlaybackError: (title: string | null) => void;
   setCurrentTrack: (track: Track | null, index?: number) => void;
   setPlayableItem: (item: PlayableItem, index: number) => void;
   setPlaying: (playing: boolean) => void;
@@ -47,9 +60,17 @@ export const usePlayerStore = create<PlayerState>()(
       playlistLoopEnabled: true,
       trackList: [],
       currentSourcePlaylistId: null,
+      playToken: 0,
+      pendingStart: null,
+      playbackError: null,
 
       setCurrentTrack: (t, index) =>
-        set((s) => ({
+        set((s) => {
+          // 同じトラックの再開では読み込み直さず、今の位置を維持する
+          const isSameSource =
+            !!t && s.currentTrack?.id === t.id && s.currentTrack.file_path === t.file_path;
+          const start = isSameSource ? s.currentTime : t ? getResumePosition(t) : 0;
+          return {
           currentTrack: t,
           currentTrackIndex:
             index !== undefined
@@ -61,24 +82,51 @@ export const usePlayerStore = create<PlayerState>()(
                       !it.segment
                   )
                 : -1,
-          currentTime: t ? (t.last_position_sec ?? 0) : 0,
+          currentTime: start,
+          pendingStart: start,
+          playToken: isSameSource ? s.playToken : s.playToken + 1,
+          playbackError: null,
           loopSegment: null,
           loopEnabled: false,
-        })),
+          };
+        }),
       setPlayableItem: (item, index) =>
-        set(() => {
+        set((s) => {
           const hasSegment = item.segment && item.segment.start < item.segment!.end;
+          // 前へ/次へ・自動送り・区間の再生では、続きからではなく頭出しする
+          const start = hasSegment ? item.segment!.start : 0;
           return {
             currentTrack: item.track,
             currentTrackIndex: index,
-            currentTime: hasSegment ? item.segment!.start : (item.track.last_position_sec ?? 0),
+            currentTime: start,
+            pendingStart: start,
+            playToken: s.playToken + 1,
+            playbackError: null,
             loopSegment: hasSegment
               ? { start: item.segment!.start, end: item.segment!.end }
               : null,
             loopEnabled: !!hasSegment,
           };
         }),
-      setPlaying: (p) => set({ isPlaying: p }),
+      setQueue: (items, index) =>
+        set((s) => ({
+          trackList: items,
+          currentTrackIndex: index >= 0 ? index : s.currentTrackIndex,
+        })),
+      replaceTracks: (tracks) =>
+        set((s) => {
+          const byId = new Map(tracks.map((tr) => [tr.id, tr]));
+          const current = s.currentTrack ? byId.get(s.currentTrack.id) : undefined;
+          return {
+            trackList: s.trackList.map((it) => {
+              const tr = byId.get(it.track.id);
+              return tr ? { ...it, track: tr } : it;
+            }),
+            currentTrack: current ?? s.currentTrack,
+          };
+        }),
+      setPlaybackError: (title) => set({ playbackError: title }),
+      setPlaying: (p) => set(p ? { isPlaying: true, playbackError: null } : { isPlaying: false }),
       setCurrentTime: (t) => set({ currentTime: t }),
       setDuration: (d) => set({ duration: d }),
       setVolume: (v) => set({ volume: v }),
@@ -95,6 +143,7 @@ export const usePlayerStore = create<PlayerState>()(
     }),
     {
       name: 'player-state',
+      storage: createThrottledStorage(1000),
       partialize: (s) => ({
         currentTrack: s.currentTrack,
         currentTrackIndex: s.currentTrackIndex,

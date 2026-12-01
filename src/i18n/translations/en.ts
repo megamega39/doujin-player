@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: 'Doujin Audio Player',
+  tray: { show: 'Open', quit: 'Quit' },
   loading: 'Loading...',
 
   sidebar: {
@@ -108,6 +109,7 @@ export default {
     hideVideo: 'Hide video',
     closeVideo: 'Close video',
     fullscreen: 'Fullscreen',
+    playbackError: 'Could not play: {{title}}',
     doubleClickToCloseVideo: 'Double-click to close video',
     showVideo: 'Show video',
     toPlaylist: 'Go to playlist',
@@ -268,6 +270,17 @@ export default {
     delete: 'Delete',
     missingFiles: '{{count}} file(s) not found. They may have been moved or deleted. Try rescanning.',
     andMore: '{{count}} more',
+    renameFolder: 'Rename folder',
+    renameSave: 'Save',
+    renameCancel: 'Cancel',
+    renameFolderConfirmStop: 'This folder is currently playing. Stop playback and rename?',
+    renameError: {
+      EMPTY_NAME: 'Name is empty',
+      INVALID_NAME: 'Name contains invalid characters',
+      PATH_EXISTS: 'A folder with the same name already exists',
+      FILES_IN_USE: 'Cannot rename while files are in use',
+      GENERIC: 'Failed to rename',
+    },
   },
 
   about: {

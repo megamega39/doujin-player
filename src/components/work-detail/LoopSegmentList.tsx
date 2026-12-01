@@ -119,7 +119,9 @@ export function LoopSegmentList({ tracks, workId = '' }: LoopSegmentListProps) {
       },
     };
     setTrackList([item]);
-    setPlayableItem(item, 0);
+    // 一時停止中の区間は頭出しせず、続きから再開する
+    if (isCurrent) usePlayerStore.getState().setQueue([item], 0);
+    else setPlayableItem(item, 0);
     setPlaying(true);
   }
 

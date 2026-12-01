@@ -238,24 +238,238 @@ pub struct AudioVariantCandidate {
     pub label: String,
 }
 
-/// 進捗イベント付きスキャン
+/// 走査済みの作品。DB に触れずに作れる（DB ロックの外で集める）
+struct ScannedWork {
+    folder: PathBuf,
+    variants: Vec<ScannedVariant>,
+    detected_thumbnail: Option<String>,
+}
+
+struct ScannedVariant {
+    candidate: AudioVariantCandidate,
+    /// candidate.tracks と同じ並びの再生時間
+    durations: Vec<Option<f64>>,
+}
+
+/// スキャンとフォルダ操作（改名・登録解除）を同時に走らせないためのロック。
+/// 必ず DB ロックより先に取得する。
+static SCAN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn lock_scan() -> std::sync::MutexGuard<'static, ()> {
+    SCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// スキャン中なら待たずに None を返す
+pub fn try_lock_scan() -> Option<std::sync::MutexGuard<'static, ()>> {
+    match SCAN_LOCK.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+/// 進捗イベント付きスキャン。呼び出し側で lock_scan() を保持しておくこと。
+/// ファイルの走査中は DB をロックせず、書き込みのときだけロックする。
 pub fn scan_library_root_with_progress(
-    conn: &Connection,
+    db: &std::sync::Mutex<Connection>,
     root: &Path,
     app_handle: Option<&tauri::AppHandle>,
 ) -> Result<usize, String> {
-    let app_data_dir = app_handle.and_then(|app| {
-        app.path().app_data_dir().ok()
-    });
-    conn.execute("BEGIN IMMEDIATE", [])
-        .map_err(|e| e.to_string())?;
-    let result = scan_library_root_impl(conn, root, app_handle, app_data_dir.as_deref());
-    if result.is_err() {
-        let _ = conn.execute("ROLLBACK", []);
-    } else {
-        conn.execute("COMMIT", []).map_err(|e| e.to_string())?;
+    let works = collect_scanned_works(root, app_handle);
+    let thumbnails = {
+        let conn = db.lock().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let thumbnails = apply_scan(&tx, root, &works)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        thumbnails
+    };
+
+    // サムネイルキャッシュはバックグラウンドで一括生成（並列処理）
+    if let Some(data_dir) = app_handle.and_then(|app| app.path().app_data_dir().ok()) {
+        std::thread::spawn(move || {
+            thumbnails.par_iter().for_each(|tp| {
+                let _ = crate::thumbnail_cache::get_thumbnail_file_path(&data_dir, tp);
+            });
+        });
     }
-    result
+    Ok(works.len())
+}
+
+fn collect_scanned_works(root: &Path, app_handle: Option<&tauri::AppHandle>) -> Vec<ScannedWork> {
+    let work_folders = collect_work_folders(root);
+    let total = work_folders.len();
+    work_folders
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (folder, candidates))| {
+            let title = folder.file_name().and_then(|n| n.to_str()).unwrap_or("Unknown");
+            emit_progress(app_handle, idx + 1, total, title);
+            let detected_thumbnail =
+                thumbnail::detect_thumbnail(&folder).and_then(|p| p.to_str().map(String::from));
+            let variants = candidates
+                .into_iter()
+                .map(|mut candidate| {
+                    sort_tracks_naturally_fixed(&mut candidate.tracks);
+                    let durations =
+                        candidate.tracks.par_iter().map(|p| get_audio_duration_sec(p)).collect();
+                    ScannedVariant { candidate, durations }
+                })
+                .collect();
+            ScannedWork { folder, variants, detected_thumbnail }
+        })
+        .collect()
+}
+
+/// old_root 配下のパスを new_root 配下に付け替える。配下でなければ None
+fn relocate_path(path: &str, old_root: &Path, new_root: &Path) -> Option<String> {
+    let rel = Path::new(path).strip_prefix(old_root).ok()?;
+    let moved = if rel.as_os_str().is_empty() { new_root.to_path_buf() } else { new_root.join(rel) };
+    moved.to_str().map(String::from)
+}
+
+/// 作品フォルダの移動・改名に合わせて、作品・サムネイル・バリエーション・トラックのパスを付け替える
+pub fn relocate_work(
+    conn: &Connection,
+    work_id: &str,
+    old_root: &Path,
+    new_root: &Path,
+    new_title: &str,
+) -> Result<(), rusqlite::Error> {
+    let thumbnail: Option<String> =
+        conn.query_row("SELECT thumbnail_path FROM works WHERE id = ?1", [work_id], |r| r.get(0))?;
+    let thumbnail = thumbnail.map(|t| relocate_path(&t, old_root, new_root).unwrap_or(t));
+    conn.execute(
+        "UPDATE works SET folder_path = ?1, title = ?2, thumbnail_path = ?3 WHERE id = ?4",
+        rusqlite::params![new_root.to_string_lossy(), new_title, thumbnail, work_id],
+    )?;
+    for (select, update) in [
+        (
+            "SELECT id, folder_path FROM audio_variants WHERE work_id = ?1",
+            "UPDATE audio_variants SET folder_path = ?1 WHERE id = ?2",
+        ),
+        (
+            "SELECT t.id, t.file_path FROM tracks t JOIN audio_variants v ON v.id = t.variant_id WHERE v.work_id = ?1",
+            "UPDATE tracks SET file_path = ?1 WHERE id = ?2",
+        ),
+    ] {
+        let rows: Vec<(String, String)> = conn
+            .prepare(select)?
+            .query_map([work_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, path) in rows {
+            if let Some(moved) = relocate_path(&path, old_root, new_root) {
+                conn.execute(update, [&moved, &id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 曲の相対パスと長さの一覧。1曲でも長さが不明なら同定に使わない
+type Fingerprint = std::collections::BTreeMap<PathBuf, f64>;
+
+fn fingerprints_match(a: &Fingerprint, b: &Fingerprint) -> bool {
+    !a.is_empty()
+        && a.len() == b.len()
+        && a.iter().zip(b).all(|((pa, da), (pb, db))| pa == pb && (da - db).abs() < 0.01)
+}
+
+fn scanned_fingerprint(work: &ScannedWork) -> Option<Fingerprint> {
+    let mut result = Fingerprint::new();
+    for v in &work.variants {
+        for (path, duration) in v.candidate.tracks.iter().zip(&v.durations) {
+            result.insert(path.strip_prefix(&work.folder).ok()?.to_path_buf(), (*duration)?);
+        }
+    }
+    Some(result)
+}
+
+fn stored_fingerprint(
+    conn: &Connection,
+    work_id: &str,
+    folder: &Path,
+) -> Result<Option<Fingerprint>, rusqlite::Error> {
+    let rows: Vec<(String, Option<f64>)> = conn
+        .prepare("SELECT t.file_path, t.duration_sec FROM tracks t JOIN audio_variants v ON v.id = t.variant_id WHERE v.work_id = ?1")?
+        .query_map([work_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut result = Fingerprint::new();
+    for (path, duration) in rows {
+        let (Ok(rel), Some(duration)) = (Path::new(&path).strip_prefix(folder), duration) else {
+            return Ok(None);
+        };
+        result.insert(rel.to_path_buf(), duration);
+    }
+    Ok(Some(result))
+}
+
+/// 移動・改名された作品を見つけ、既存の作品情報（お気に入り・タグ等）を引き継ぐ。
+/// 誤結合を避けるため、内容が完全に一致し、対応が1対1に決まる場合だけ引き継ぐ。
+fn adopt_moved_works(
+    conn: &Connection,
+    root: &Path,
+    works: &[ScannedWork],
+) -> Result<(), rusqlite::Error> {
+    let stored: Vec<(String, String)> = conn
+        .prepare("SELECT id, folder_path FROM works")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let known: std::collections::HashSet<&str> = stored.iter().map(|(_, p)| p.as_str()).collect();
+    let new_works: Vec<(&ScannedWork, Fingerprint)> = works
+        .iter()
+        .filter(|w| !w.folder.to_str().is_some_and(|p| known.contains(p)))
+        .filter_map(|w| Some((w, scanned_fingerprint(w)?)))
+        .collect();
+    if new_works.is_empty() {
+        return Ok(());
+    }
+
+    // ドライブ未接続などで見えないだけのルートは対象にしない
+    let mut roots: Vec<PathBuf> = conn
+        .prepare("SELECT path FROM library_roots")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok().map(PathBuf::from))
+        .collect();
+    roots.push(root.to_path_buf());
+    roots.retain(|r| std::fs::read_dir(r).is_ok());
+
+    let mut missing: Vec<(&str, &Path, Fingerprint)> = Vec::new();
+    for (id, folder) in &stored {
+        let folder = Path::new(folder);
+        // アクセス拒否などは「ない」とみなさない
+        let is_gone = matches!(folder.try_exists(), Ok(false));
+        if is_gone && roots.iter().any(|r| folder.starts_with(r)) {
+            if let Some(fp) = stored_fingerprint(conn, id, folder)? {
+                missing.push((id, folder, fp));
+            }
+        }
+    }
+
+    for (work, fp) in &new_works {
+        let candidates: Vec<_> =
+            missing.iter().filter(|(_, _, old)| fingerprints_match(fp, old)).collect();
+        let [(id, old_folder, _)] = candidates.as_slice() else { continue };
+        let is_unique = new_works.iter().filter(|(_, other)| fingerprints_match(fp, other)).count() == 1;
+        if is_unique {
+            let title = work.folder.file_name().and_then(|n| n.to_str()).unwrap_or("Unknown");
+            relocate_work(conn, id, old_folder, &work.folder, title)?;
+        }
+    }
+    Ok(())
+}
+
+/// 曲の並び順を決める（戻り値は natural の添字）。
+/// 残っている曲の現在の順番が自然順と違えば手動の並びとみなして維持し、新しい曲は末尾へ置く。
+fn resolve_track_order(natural: &[String], current: &[String]) -> Vec<usize> {
+    let position: std::collections::HashMap<&str, usize> =
+        natural.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
+    let kept: Vec<usize> = current.iter().filter_map(|p| position.get(p.as_str()).copied()).collect();
+    if kept.windows(2).all(|w| w[0] < w[1]) {
+        return (0..natural.len()).collect();
+    }
+    let mut order = kept.clone();
+    order.extend((0..natural.len()).filter(|i| !kept.contains(i)));
+    order
 }
 
 /// 作品候補フォルダを事前に収集（進捗の total 計算用）
@@ -294,44 +508,38 @@ fn emit_progress(app_handle: Option<&tauri::AppHandle>, current: usize, total: u
     }
 }
 
-fn scan_library_root_impl(
-    conn: &Connection,
-    root: &Path,
-    app_handle: Option<&tauri::AppHandle>,
-    app_data_dir: Option<&Path>,
-) -> Result<usize, String> {
+/// 走査結果を DB に反映し、キャッシュすべきサムネイルのパスを返す
+fn apply_scan(conn: &Connection, root: &Path, works: &[ScannedWork]) -> Result<Vec<String>, String> {
     let now = Utc::now().timestamp();
-
-    let work_folders = collect_work_folders(root);
-    let total = work_folders.len();
-    let mut works_added = 0;
-
-    // サムネイルパスを収集してスキャン後にバックグラウンドで一括キャッシュ生成
     let mut thumbnail_paths: Vec<String> = Vec::new();
 
-    for (idx, (child_path, variants)) in work_folders.into_iter().enumerate() {
-        let title = child_path
+    adopt_moved_works(conn, root, works).map_err(|e| e.to_string())?;
+
+    for work in works {
+        let title = work.folder
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("Unknown")
             .to_string();
+        let folder_path = work.folder.to_str().unwrap_or("");
 
-        emit_progress(app_handle, idx + 1, total, &title);
+        let existing: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT id, thumbnail_path FROM works WHERE folder_path = ?1",
+                [folder_path],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok();
+        let (work_id, current_thumbnail) =
+            existing.unwrap_or_else(|| (Uuid::new_v4().to_string(), None));
 
-        let folder_path = child_path.to_str().unwrap_or("");
-        let thumbnail_path = thumbnail::detect_thumbnail(&child_path).and_then(|p| p.to_str().map(String::from));
+        // 現在の画像が残っていれば維持する（手動で設定したサムネイルを消さない）
+        let thumbnail_path = current_thumbnail
+            .filter(|t| Path::new(t).is_file())
+            .or_else(|| work.detected_thumbnail.clone());
         if let Some(ref tp) = thumbnail_path {
             thumbnail_paths.push(tp.clone());
         }
-
-        let work_id: String = conn
-            .query_row(
-                "SELECT id FROM works WHERE folder_path = ?1",
-                [folder_path],
-                |row| row.get(0),
-            )
-            .ok()
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
 
         // 既存の variant を folder_path → id でマップ
         let mut existing_variants: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -375,8 +583,9 @@ fn scan_library_root_impl(
         let mut seen_track_ids: Vec<String> = Vec::new();
 
         let mut is_first = true;
-        for v in variants {
-            let label = v.label;
+        for scanned in &work.variants {
+            let v = &scanned.candidate;
+            let label = &v.label;
             let v_folder_path = v.folder_path.to_str().unwrap_or("").to_string();
             let is_default = if is_first { 1 } else { 0 };
             is_first = false;
@@ -391,26 +600,30 @@ fn scan_library_root_impl(
             conn.execute(
                 "INSERT INTO audio_variants (id, work_id, label, folder_path, se_mode, audio_format, is_default, track_count, total_duration_sec, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(id) DO UPDATE SET label = excluded.label, folder_path = excluded.folder_path, se_mode = excluded.se_mode, audio_format = excluded.audio_format, is_default = excluded.is_default, track_count = excluded.track_count",
-                (&variant_id, &work_id, &label, &v_folder_path, &v.se_mode, &v.audio_format, is_default, track_count, 0.0_f64, now),
+                (&variant_id, &work_id, label, &v_folder_path, &v.se_mode, &v.audio_format, is_default, track_count, 0.0_f64, now),
             )
             .map_err(|e| e.to_string())?;
 
-            let mut sorted_tracks = v.tracks.clone();
-            sort_tracks_naturally_fixed(&mut sorted_tracks);
-            let durations: Vec<Option<f64>> = sorted_tracks
-                .par_iter()
-                .map(|p| get_audio_duration_sec(p))
-                .collect();
-            let total_duration_sec: f64 = durations.iter().filter_map(|d| *d).sum();
-            for (i, track_path) in sorted_tracks.iter().enumerate() {
-                let file_path = track_path.to_str().unwrap_or("").to_string();
+            let natural: Vec<String> =
+                v.tracks.iter().map(|p| p.to_str().unwrap_or("").to_string()).collect();
+            let current: Vec<String> = conn
+                .prepare("SELECT file_path FROM tracks WHERE variant_id = ?1 ORDER BY track_no")
+                .map_err(|e| e.to_string())?
+                .query_map([&variant_id], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            let total_duration_sec: f64 = scanned.durations.iter().filter_map(|d| *d).sum();
+            for (i, src) in resolve_track_order(&natural, &current).into_iter().enumerate() {
+                let track_path = &v.tracks[src];
+                let file_path = natural[src].clone();
                 let track_title = track_path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("Track")
                     .to_string();
                 let track_no = (i + 1) as i32;
-                let duration_sec = durations.get(i).copied().flatten();
+                let duration_sec = scanned.durations.get(src).copied().flatten();
 
                 let track_id = existing_tracks.get(&file_path)
                     .cloned()
@@ -454,21 +667,13 @@ fn scan_library_root_impl(
                     .map_err(|e| e.to_string())?;
             }
         }
-
-        works_added += 1;
     }
 
-    // サムネイルキャッシュをバックグラウンドで一括生成（並列処理）
-    if let Some(data_dir) = app_data_dir {
-        use crate::thumbnail_cache;
-        let data_dir = data_dir.to_path_buf();
-        thumbnail_paths.par_iter().for_each(|tp| {
-            let _ = thumbnail_cache::get_thumbnail_file_path(&data_dir, tp);
-        });
-    }
-
-    Ok(works_added)
+    Ok(thumbnail_paths)
 }
+
+#[cfg(test)]
+mod tests;
 
 /// ディレクトリ配下に音声ファイルが存在するか
 fn dir_contains_audio(path: &Path) -> bool {

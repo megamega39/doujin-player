@@ -2,6 +2,9 @@
 
 mod schema;
 
+#[cfg(test)]
+pub use schema::run_migrations;
+
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::Manager;

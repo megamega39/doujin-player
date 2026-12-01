@@ -142,7 +142,8 @@ export function TrackList({ tracks: initialTracks, workId = '', variantId, onReo
     currentSourcePlaylistId,
     setCurrentTrack,
     setPlaying,
-      setTrackList,
+    setTrackList,
+    setQueue,
     setLoopSegment,
     setLoopEnabled,
   } = usePlayerStore(
@@ -154,6 +155,7 @@ export function TrackList({ tracks: initialTracks, workId = '', variantId, onReo
       setCurrentTrack: s.setCurrentTrack,
       setPlaying: s.setPlaying,
       setTrackList: s.setTrackList,
+      setQueue: s.setQueue,
       setLoopSegment: s.setLoopSegment,
       setLoopEnabled: s.setLoopEnabled,
     }))
@@ -193,12 +195,7 @@ export function TrackList({ tracks: initialTracks, workId = '', variantId, onReo
           playerTrackList.every((p) => p.workId === workId);
         if (sameWork) {
           const newPlayable: PlayableItem[] = newTracks.map((tr) => ({ track: tr, workId }));
-          setTrackList(newPlayable);
-          const idx = newTracks.findIndex((tr) => tr.id === currentTrack.id);
-          if (idx >= 0) {
-            const item = newPlayable[idx];
-            if (item) setCurrentTrack(item.track, idx);
-          }
+          setQueue(newPlayable, newTracks.findIndex((tr) => tr.id === currentTrack.id));
         }
       }
     } catch (e) {
@@ -246,12 +243,7 @@ export function TrackList({ tracks: initialTracks, workId = '', variantId, onReo
           playerTrackList.every((p) => p.workId === workId);
         if (sameWork) {
           const newPlayable: PlayableItem[] = newTracks.map((tr) => ({ track: tr, workId }));
-          setTrackList(newPlayable);
-          const idx = newTracks.findIndex((tr) => tr.id === currentTrack.id);
-          if (idx >= 0) {
-            const item = newPlayable[idx];
-            if (item) setCurrentTrack(item.track, idx);
-          }
+          setQueue(newPlayable, newTracks.findIndex((tr) => tr.id === currentTrack.id));
         }
       }
     } catch (e) {

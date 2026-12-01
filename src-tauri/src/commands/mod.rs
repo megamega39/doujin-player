@@ -83,9 +83,10 @@ pub async fn get_library_roots(state: tauri::State<'_, DbState>) -> Result<Vec<L
 #[tauri::command]
 pub async fn scan_library(root_path: String, app: tauri::AppHandle) -> Result<usize, String> {
     let state = app.state::<DbState>();
-    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let _scan = scanner::lock_scan();
     let root = std::path::Path::new(&root_path);
-    let count = scanner::scan_library_root_with_progress(&conn, root, Some(&app))?;
+    let count = scanner::scan_library_root_with_progress(&state.0, root, Some(&app))?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4().to_string();
     let created_at = chrono::Utc::now().timestamp();
     match conn.execute(
@@ -107,6 +108,7 @@ pub async fn scan_library(root_path: String, app: tauri::AppHandle) -> Result<us
 #[tauri::command]
 pub async fn remove_library_root(root_id: String, app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<DbState>();
+    let _scan = scanner::lock_scan();
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     let root_path: String = conn
         .query_row("SELECT path FROM library_roots WHERE id = ?1", [&root_id], |row| row.get(0))
@@ -164,21 +166,25 @@ pub async fn remove_library_root(root_id: String, app: tauri::AppHandle) -> Resu
 #[tauri::command]
 pub async fn rescan_library(app: tauri::AppHandle) -> Result<usize, String> {
     let state = app.state::<DbState>();
-    let conn = state.0.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare("SELECT path FROM library_roots ORDER BY created_at")
-        .map_err(|e| e.to_string())?;
-    let paths: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+    let _scan = scanner::lock_scan();
+    let paths: Vec<String> = {
+        let conn = state.0.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT path FROM library_roots ORDER BY created_at")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
     if paths.is_empty() {
         return Err("NO_LIBRARY_ROOTS".into());
     }
     let mut total = 0usize;
     for p in &paths {
-        total += scanner::scan_library_root_with_progress(&conn, std::path::Path::new(p), Some(&app))?;
+        total += scanner::scan_library_root_with_progress(&state.0, std::path::Path::new(p), Some(&app))?;
     }
     Ok(total)
 }
@@ -406,14 +412,18 @@ pub async fn get_tracks(
     state: tauri::State<'_, DbState>,
 ) -> Result<Vec<Track>, String> {
     let conn = state.0.lock().map_err(|e| e.to_string())?;
+    query_tracks(&conn, &variant_id)
+}
+
+fn query_tracks(conn: &rusqlite::Connection, variant_id: &str) -> Result<Vec<Track>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE(t.last_position_sec, 0), COALESCE(t.is_favorite, 0)
+            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE((SELECT pp.position_sec FROM playback_positions pp WHERE pp.track_id = t.id), t.last_position_sec, 0), COALESCE(t.is_favorite, 0)
              FROM tracks t WHERE t.variant_id = ?1 ORDER BY t.track_no",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([&variant_id], |row| {
+        .query_map([variant_id], |row| {
             Ok(Track {
                 id: row.get(0)?,
                 variant_id: row.get(1)?,
@@ -484,7 +494,7 @@ pub async fn reset_track_order(
     // 更新後のトラック一覧を返す
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE(t.last_position_sec, 0), COALESCE(t.is_favorite, 0)
+            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE((SELECT pp.position_sec FROM playback_positions pp WHERE pp.track_id = t.id), t.last_position_sec, 0), COALESCE(t.is_favorite, 0)
              FROM tracks t WHERE t.variant_id = ?1 ORDER BY t.track_no",
         )
         .map_err(|e| e.to_string())?;
@@ -672,7 +682,7 @@ pub async fn get_most_played_tracks(
     let lim = limit.unwrap_or(10);
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE(t.last_position_sec, 0), v.work_id, w.title, COALESCE(t.play_count, 0), COALESCE(t.is_favorite, 0)
+            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE((SELECT pp.position_sec FROM playback_positions pp WHERE pp.track_id = t.id), t.last_position_sec, 0), v.work_id, w.title, COALESCE(t.play_count, 0), COALESCE(t.is_favorite, 0)
              FROM tracks t
              JOIN audio_variants v ON v.id = t.variant_id
              JOIN works w ON w.id = v.work_id
@@ -1230,7 +1240,7 @@ pub async fn get_favorite_tracks(
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE(t.last_position_sec, 0), v.work_id, w.title
+            "SELECT t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE((SELECT pp.position_sec FROM playback_positions pp WHERE pp.track_id = t.id), t.last_position_sec, 0), v.work_id, w.title
              FROM tracks t
              JOIN audio_variants v ON v.id = t.variant_id
              JOIN works w ON w.id = v.work_id
@@ -1398,7 +1408,7 @@ pub async fn get_playlist_tracks(
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT pi.id, t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE(t.last_position_sec, 0), v.work_id, pi.segment_start_sec, pi.segment_end_sec, COALESCE(t.is_favorite, 0)
+            "SELECT pi.id, t.id, t.variant_id, t.title, t.file_path, t.track_no, t.duration_sec, COALESCE((SELECT pp.position_sec FROM playback_positions pp WHERE pp.track_id = t.id), t.last_position_sec, 0), v.work_id, pi.segment_start_sec, pi.segment_end_sec, COALESCE(t.is_favorite, 0)
              FROM playlist_items pi
              JOIN tracks t ON t.id = pi.track_id
              JOIN audio_variants v ON v.id = t.variant_id
@@ -1564,6 +1574,125 @@ pub async fn add_playlist_tracks(
     Ok(())
 }
 
+/// 作品フォルダの名前を変更（OS上のフォルダ名と関連 DB パスを更新）
+#[tauri::command]
+pub async fn rename_work_folder(
+    work_id: String,
+    new_name: String,
+    state: tauri::State<'_, DbState>,
+) -> Result<Work, String> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err("EMPTY_NAME".to_string());
+    }
+    if is_invalid_folder_name(new_name) {
+        return Err("INVALID_NAME".to_string());
+    }
+
+    // スキャンの途中で改名すると、古いパスが別作品として登録されてしまう
+    let _scan = scanner::try_lock_scan().ok_or_else(|| "SCAN_IN_PROGRESS".to_string())?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    rename_work_folder_impl(&conn, &work_id, new_name)
+}
+
+fn rename_work_folder_impl(
+    conn: &rusqlite::Connection,
+    work_id: &str,
+    new_name: &str,
+) -> Result<Work, String> {
+    let old_path: String = conn
+        .query_row(
+            "SELECT folder_path FROM works WHERE id = ?1",
+            [work_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "WORK_NOT_FOUND".to_string())?;
+
+    let old_path_buf = std::path::PathBuf::from(&old_path);
+    let parent_dir = old_path_buf
+        .parent()
+        .ok_or_else(|| "INVALID_PATH".to_string())?;
+    let old_name = old_path_buf
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "INVALID_PATH".to_string())?;
+
+    // 同名は no-op — 現状の Work をそのまま返す
+    if old_name == new_name {
+        return fetch_work_by_id(conn, work_id);
+    }
+
+    let new_path_buf = parent_dir.join(new_name);
+    if new_path_buf.exists() {
+        return Err("PATH_EXISTS".to_string());
+    }
+
+    std::fs::rename(&old_path_buf, &new_path_buf)
+        .map_err(|e| format!("RENAME_FAILED:{}", e))?;
+
+    // DB 更新失敗時は fs をロールバック
+    let db_result: Result<(), rusqlite::Error> = (|| {
+        let tx = conn.unchecked_transaction()?;
+        scanner::relocate_work(&tx, work_id, &old_path_buf, &new_path_buf, new_name)?;
+        tx.commit()?;
+        Ok(())
+    })();
+
+    if let Err(e) = db_result {
+        let _ = std::fs::rename(&new_path_buf, &old_path_buf);
+        return Err(format!("DB_UPDATE_FAILED:{}", e));
+    }
+
+    fetch_work_by_id(conn, work_id)
+}
+
+fn fetch_work_by_id(conn: &rusqlite::Connection, work_id: &str) -> Result<Work, String> {
+    conn.query_row(
+        "SELECT w.id, w.title, w.folder_path, w.thumbnail_path, w.last_played_at, w.is_favorite,
+                COALESCE((SELECT SUM(track_count) FROM audio_variants WHERE work_id = w.id), 0) as track_count,
+                w.created_at
+         FROM works w WHERE w.id = ?1",
+        [work_id],
+        |row| {
+            Ok(Work {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                folder_path: row.get(2)?,
+                thumbnail_path: row.get(3)?,
+                last_played_at: row.get(4)?,
+                is_favorite: row.get::<_, i32>(5)? != 0,
+                track_count: row.get::<_, i64>(6)? as i32,
+                created_at: row.get(7)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn is_invalid_folder_name(name: &str) -> bool {
+    if name.chars().any(|c| {
+        matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || (c as u32) < 32
+    }) {
+        return true;
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return true;
+    }
+    let base = name.split('.').next().unwrap_or(name).to_uppercase();
+    if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    if (base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 {
+        if let Some(c) = base.chars().nth(3) {
+            if c.is_ascii_digit() && c != '0' {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// ウィンドウタイトルを変更
 #[tauri::command]
 pub async fn set_window_title(title: String, app: tauri::AppHandle) -> Result<(), String> {
@@ -1583,4 +1712,87 @@ pub async fn get_close_to_tray(app: tauri::AppHandle) -> Result<bool, String> {
 #[tauri::command]
 pub async fn set_close_to_tray(enabled: bool, app: tauri::AppHandle) -> Result<(), String> {
     settings::set_close_to_tray(&app, enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn new_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::run_migrations(&conn).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn
+    }
+
+    fn temp_base() -> PathBuf {
+        std::env::temp_dir().join(format!("doujin-player-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn s(path: PathBuf) -> String {
+        path.to_string_lossy().to_string()
+    }
+
+    fn insert_work(conn: &rusqlite::Connection, folder: &Path) {
+        conn.execute(
+            "INSERT INTO works (id, title, folder_path, thumbnail_path, created_at) VALUES ('w', 'old', ?1, ?2, 0)",
+            [s(folder.to_path_buf()), s(folder.join("cover.jpg"))],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO audio_variants (id, work_id, label, folder_path, created_at) VALUES ('v', 'w', '', ?1, 0)",
+            [s(folder.join("main"))],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, variant_id, title, file_path, track_no, created_at) VALUES ('t', 'v', '', ?1, 1, 0)",
+            [s(folder.join("main").join("1.wav"))],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn saved_position_is_returned_with_tracks() {
+        let conn = new_db();
+        insert_work(&conn, Path::new("work"));
+        assert_eq!(query_tracks(&conn, "v").unwrap()[0].last_position_sec, 0.0);
+        conn.execute("INSERT INTO playback_positions VALUES ('t', 12.5, 0)", []).unwrap();
+        assert_eq!(query_tracks(&conn, "v").unwrap()[0].last_position_sec, 12.5);
+    }
+
+    #[test]
+    fn rename_updates_every_path() {
+        let base = temp_base();
+        let (old, new) = (base.join("old_100%"), base.join("new"));
+        std::fs::create_dir_all(old.join("main")).unwrap();
+        std::fs::create_dir_all(base.join("taken")).unwrap();
+        let conn = new_db();
+        insert_work(&conn, &old);
+
+        assert_eq!(rename_work_folder_impl(&conn, "w", "taken").unwrap_err(), "PATH_EXISTS");
+        let work = rename_work_folder_impl(&conn, "w", "new").unwrap();
+
+        assert_eq!(work.folder_path, s(new.clone()));
+        assert_eq!(work.thumbnail_path, Some(s(new.join("cover.jpg"))));
+        assert_eq!(query_tracks(&conn, "v").unwrap()[0].file_path, s(new.join("main").join("1.wav")));
+        let variant: String =
+            conn.query_row("SELECT folder_path FROM audio_variants", [], |r| r.get(0)).unwrap();
+        assert_eq!(variant, s(new.join("main")));
+        assert!(new.is_dir() && !old.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rename_keeps_thumbnail_outside_the_folder() {
+        let base = temp_base();
+        std::fs::create_dir_all(base.join("old")).unwrap();
+        let conn = new_db();
+        insert_work(&conn, &base.join("old"));
+        let outside = s(base.join("old2.jpg"));
+        conn.execute("UPDATE works SET thumbnail_path = ?1", [&outside]).unwrap();
+        let work = rename_work_folder_impl(&conn, "w", "new").unwrap();
+        assert_eq!(work.thumbnail_path, Some(outside));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

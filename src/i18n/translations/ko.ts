@@ -2,6 +2,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default {
   appTitle: '동인 음성 플레이어',
+  tray: { show: '열기', quit: '종료' },
   loading: '로딩 중...',
 
   sidebar: {
@@ -57,6 +58,17 @@ export default {
     closeToTrayDesc: 'ON으로 설정하면 창을 닫아도 앱이 종료되지 않고 트레이에 남습니다. 재생은 계속됩니다.',
     trayOn: 'ON',
     trayOff: 'OFF',
+    update: '업데이트',
+    updateDesc: '앱의 최신 버전을 확인합니다.',
+    currentVersion: '현재 버전: v{{version}}',
+    checkUpdate: '업데이트 확인',
+    checking: '확인 중...',
+    updateAvailable: 'v{{version}} 사용 가능',
+    downloading: '다운로드 중...',
+    downloadAndInstall: '다운로드 및 설치',
+    upToDate: '최신 버전입니다',
+    updateError: '업데이트 확인에 실패했습니다',
+    restartToApply: '설치가 완료되었습니다. 적용하기 위해 다시 시작합니다.',
   },
 
   shortcutModal: {
@@ -90,6 +102,7 @@ export default {
     hideVideo: '동영상 숨기기',
     closeVideo: '동영상 닫기',
     fullscreen: '최대화',
+    playbackError: '재생할 수 없습니다: {{title}}',
     doubleClickToCloseVideo: '더블클릭으로 동영상 닫기',
     showVideo: '동영상 표시',
     toPlaylist: '재생목록으로',
@@ -245,10 +258,30 @@ export default {
     count: '{{n}}건',
     selectThumbnail: '이미지를 선택하여 썸네일로 설정',
     editName: '이름 편집',
+    frequentlyUsed: '자주 사용',
     setThumbnail: '이 이미지를 썸네일로 설정',
     delete: '삭제',
     missingFiles: '{{count}}개의 파일을 찾을 수 없습니다. 파일이 이동 또는 삭제되었을 수 있습니다. 다시 스캔해보세요.',
     andMore: '외 {{count}}건',
+    renameFolder: '폴더 이름 변경',
+    renameSave: '저장',
+    renameCancel: '취소',
+    renameFolderConfirmStop: '이 폴더는 재생 중입니다. 재생을 중지하고 이름을 변경하시겠습니까?',
+    renameError: {
+      EMPTY_NAME: '이름이 비어 있습니다',
+      INVALID_NAME: '사용할 수 없는 문자가 포함되어 있습니다',
+      PATH_EXISTS: '같은 이름의 폴더가 이미 존재합니다',
+      FILES_IN_USE: '파일이 사용 중이어서 이름을 변경할 수 없습니다',
+      GENERIC: '이름 변경에 실패했습니다',
+    },
+  },
+
+  about: {
+    title: '앱 정보',
+    appName: '동인 음성 플레이어',
+    version: '버전: v{{version}}',
+    author: '제작자: shimao',
+    license: '라이선스: GPL-3.0',
   },
 
   guide: {
