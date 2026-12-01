@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: megamega39.doujin-player
-PackageVersion: 0.3.3
+PackageVersion: 0.3.4
 PackageLocale: en-US
 Publisher: megamega39
 PublisherUrl: https://github.com/megamega39
@@ -31,9 +31,13 @@ Tags:
   - japanese
   - tauri
 ReleaseNotes: |-
-  - Disabled the browser default right-click context menu.
-  - Image lightbox: MiniPlayer control bar stays visible while viewing images.
-  - Maximized image display (removed filename/page-count overlay).
-ReleaseNotesUrl: https://github.com/megamega39/doujin-player/releases/tag/v0.3.3
+  - Rename work folders from the work page.
+  - Resume tracks from the last position.
+  - Keep favorites and tags when a work folder is moved.
+  - Fixed the sidebar being hidden during video playback.
+  - Fixed single-track list loop and advancing when loop is off.
+  - Fixed rescan discarding custom track order and thumbnails.
+  - Fixed search, history, translations and in-app update configuration.
+ReleaseNotesUrl: https://github.com/megamega39/doujin-player/releases/tag/v0.3.4
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0
